@@ -1,0 +1,164 @@
+"""Analizador de mercado automatizado. Uso: python analyzer.py [--demo]
+Descarga cotizaciones, puntua cada activo, avisa de oportunidades y genera docs/index.html"""
+import sys, os, json, html, datetime as dt, urllib.request, urllib.parse
+import numpy as np, pandas as pd
+
+WATCHLIST = {  # nombre: (ticker Yahoo, divisa nativa o None)
+    "Índices": {"S&P 500": ("^GSPC", None), "Nasdaq 100": ("^NDX", None), "IBEX 35": ("^IBEX", None),
+                "Euro Stoxx 50": ("^STOXX50E", None), "DAX": ("^GDAXI", None), "Nikkei 225": ("^N225", None)},
+    "Acciones": {"Apple": ("AAPL", "USD"), "Microsoft": ("MSFT", "USD"), "Nvidia": ("NVDA", "USD"),
+                 "Inditex": ("ITX.MC", "EUR"), "Santander": ("SAN.MC", "EUR"),
+                 "Iberdrola": ("IBE.MC", "EUR"), "Telefónica": ("TEF.MC", "EUR")},
+    "ETFs / fondos": {"Vanguard FTSE All-World (VWCE)": ("VWCE.DE", "EUR"), "iShares MSCI World (IWDA)": ("IWDA.AS", "EUR"),
+                      "iShares S&P 500 (CSPX)": ("SXR8.DE", "EUR"), "Vanguard S&P 500 (VOO)": ("VOO", "USD")},
+    "Criptomonedas": {"Bitcoin": ("BTC-USD", "USD"), "Ethereum": ("ETH-USD", "USD"), "Solana": ("SOL-USD", "USD"),
+                      "XRP": ("XRP-USD", "USD"), "BNB": ("BNB-USD", "USD"), "Cardano": ("ADA-USD", "USD"),
+                      "Chainlink": ("LINK-USD", "USD"), "Avalanche": ("AVAX-USD", "USD")},
+    "Meme coins": {"Dogecoin": ("DOGE-USD", "USD"), "Shiba Inu": ("SHIB-USD", "USD"), "Pepe": ("PEPE24478-USD", "USD"),
+                   "Bonk": ("BONK-USD", "USD"), "dogwifhat": ("WIF-USD", "USD"), "Floki": ("FLOKI-USD", "USD")},
+    "Materias primas": {"Oro": ("GC=F", "USD"), "Plata": ("SI=F", "USD"),
+                        "Petróleo Brent": ("BZ=F", "USD"), "Gas natural": ("NG=F", "USD")},
+    "Divisas": {"EUR/USD": ("EURUSD=X", None), "EUR/GBP": ("EURGBP=X", None), "USD/JPY": ("JPY=X", None)},
+}
+CURRENCIES = ["EUR", "USD", "GBP", "JPY", "CHF"]
+HORIZON = 20
+FUND_CATS = ("Acciones", "ETFs / fondos")
+# Coste anual (TER) manual por ticker si Yahoo no lo tiene. Ejemplo: {"VWCE.DE": 0.0019}. Verifica en el KID del fondo.
+TER_MANUAL = {}
+
+def rsi(c, n=14):
+    d = c.diff()
+    up = d.clip(lower=0).ewm(alpha=1/n, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1/n, adjust=False).mean()
+    return 100 - 100 / (1 + up / dn)
+
+def analyze(c):
+    c = c.dropna()
+    if len(c) < 200:
+        return None
+    sma50, sma200 = c.rolling(50).mean().iloc[-1], c.rolling(200).mean().iloc[-1]
+    macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
+    hist = (macd - macd.ewm(span=9, adjust=False).mean()).iloc[-1]
+    r = rsi(c).iloc[-1]
+    last = c.iloc[-1]
+    mom = last / c.iloc[-21] - 1
+    ret = np.log(c).diff().dropna()
+    vol = ret.tail(30).std() * np.sqrt(252)
+    dd = last / c.tail(252).max() - 1
+    # Puntuación técnica
+    s, why = 0, []
+    if last > sma50: s += 1; why.append("sobre media 50")
+    else: s -= 1; why.append("bajo media 50")
+    if sma50 > sma200: s += 1; why.append("tendencia alcista largo plazo")
+    else: s -= 1; why.append("tendencia bajista largo plazo")
+    if hist > 0: s += 1; why.append("MACD positivo")
+    else: s -= 1; why.append("MACD negativo")
+    if r > 70: s -= 1; why.append(f"sobrecompra (RSI {r:.0f})")
+    elif r < 30: why.append(f"sobreventa (RSI {r:.0f}), posible rebote")
+    if mom > 0.03: s += 1; why.append("buen momentum 1m")
+    elif mom < -0.03: s -= 1; why.append("momentum 1m débil")
+    if vol > 0.6: why.append("volatilidad muy alta")
+    label = "Interesante" if s >= 3 else "Evitar" if s <= -2 else "Vigilar"
+    # Escenario estadístico: tendencia log-lineal 60d con banda del 80 %
+    y = np.log(c.tail(60).values); x = np.arange(60)
+    slope, icpt = np.polyfit(x, y, 1)
+    centre = icpt + slope * (59 + HORIZON)
+    band = 1.28 * ret.tail(60).std() * np.sqrt(HORIZON)
+    return dict(price=last, mom=mom, rsi=r, vol=vol, dd=dd, score=s, label=label, why=", ".join(why),
+                f_mid=np.exp(centre) / last - 1, f_lo=np.exp(centre - band) / last - 1,
+                f_hi=np.exp(centre + band) / last - 1)
+
+def load(tickers, demo):
+    if demo:
+        rng = np.random.default_rng(1)
+        return {t: pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0003, 0.02, 300)))) for t in tickers}
+    import yfinance as yf
+    df = yf.download(tickers, period="2y", auto_adjust=True, group_by="ticker", progress=False)
+    out = {}
+    for t in tickers:
+        try: out[t] = df[t]["Close"]
+        except Exception: pass
+    return out
+
+def pct(v): return f"{v*100:+.1f}%"
+
+def fund(t, price, demo=False):
+    """Dividendos, PER, capitalizacion y coste anual (si Yahoo los tiene)."""
+    if demo:
+        return {"div_rate": 1.2, "yield": 1.2 / float(price), "payout": 0.4, "pe": 18.5, "mcap": 5e10,
+                "beta": 1.1, "ex_date": "2027-01-15", "ter": TER_MANUAL.get(t, 0.002)}
+    import yfinance as yf
+    try: i = yf.Ticker(t).info
+    except Exception: return None
+    fl = lambda x: float(x) if isinstance(x, (int, float)) else None
+    rate = next((i[k] for k in ("dividendRate", "trailingAnnualDividendRate") if i.get(k)), None)
+    yld = rate / float(price) if rate else i.get("yield")
+    ter = i["netExpenseRatio"] / 100 if i.get("netExpenseRatio") is not None else i.get("annualReportExpenseRatio")
+    ex = i.get("exDividendDate")
+    return {"div_rate": fl(rate), "yield": fl(yld), "payout": fl(i.get("payoutRatio")), "pe": fl(i.get("trailingPE")),
+            "mcap": fl(i.get("marketCap")), "beta": fl(i.get("beta")), "ter": fl(TER_MANUAL.get(t, ter)),
+            "ex_date": dt.datetime.fromtimestamp(ex).date().isoformat() if isinstance(ex, (int, float)) else None}
+
+def notify(msg):
+    """Aviso push: ntfy.sh (NTFY_TOPIC) y/o Telegram (TELEGRAM_TOKEN + TELEGRAM_CHAT_ID)."""
+    sent = False
+    topic = os.getenv("NTFY_TOPIC")
+    if topic:
+        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=msg.encode("utf-8"),
+                                     headers={"Title": "Alerta de mercado", "Tags": "chart_with_upwards_trend"})
+        urllib.request.urlopen(req, timeout=15); sent = True
+    tok, chat = os.getenv("TELEGRAM_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+    if tok and chat:
+        body = urllib.parse.urlencode({"chat_id": chat, "text": msg}).encode()
+        urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data=body, timeout=15); sent = True
+    return sent
+
+def get_fx(demo):
+    """Valor en USD de 1 unidad de cada divisa."""
+    fx = {"USD": 1.0, "EUR": 1.08, "GBP": 1.27, "JPY": 1 / 150, "CHF": 1.12}
+    if demo: return fx
+    try:
+        d = load(["EURUSD=X", "GBPUSD=X", "JPY=X", "CHF=X"], False)
+        last = lambda t: float(d[t].dropna().iloc[-1])
+        fx.update(EUR=last("EURUSD=X"), GBP=last("GBPUSD=X"), JPY=1 / last("JPY=X"), CHF=1 / last("CHF=X"))
+    except Exception as e:
+        print("No pude obtener divisas, uso valores aproximados:", e)
+    return fx
+
+PAGE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html"), encoding="utf-8").read()
+
+def build(rows, fx):
+    data = json.dumps(rows, ensure_ascii=False).replace("</", "<\\/")
+    return (PAGE.replace("__DATA__", data).replace("__FX__", json.dumps(fx)).replace("__CURS__", json.dumps(CURRENCIES))
+            .replace("__H__", str(HORIZON)).replace("__DATE__", f"{dt.date.today():%d/%m/%Y}"))
+
+if __name__ == "__main__":
+    demo = "--demo" in sys.argv
+    if "--test-alert" in sys.argv:
+        ok = notify("Prueba: tu bot de mercado funciona correctamente.")
+        print("Aviso de prueba enviado." if ok else "No hay canal configurado (NTFY_TOPIC o TELEGRAM_*).")
+        sys.exit()
+    rows = []
+    for cat, items in WATCHLIST.items():
+        data = load([t for t, _ in items.values()], demo)
+        for name, (t, cur) in items.items():
+            a = analyze(data[t]) if t in data else None
+            if a: rows.append({"cat": cat, "name": name, "cur": cur, "ticker": t,
+                               "fund": fund(t, a["price"], demo) if cat in FUND_CATS else None, **{k: (float(v) if not isinstance(v, str) else v) for k, v in a.items()}})
+            else: print(f"Sin datos suficientes: {name} ({t})")
+    os.makedirs("docs", exist_ok=True)
+    open("docs/index.html", "w", encoding="utf-8").write(build(rows, get_fx(demo)))
+    print("Informe generado en docs/index.html")
+    # Avisos: activos que pasan a "Interesante" respecto a la ultima ejecucion
+    prev = json.load(open("state.json")) if os.path.exists("state.json") else {}
+    new = [r for r in rows if r["label"] == "Interesante" and prev.get(r["name"]) != "Interesante"]
+    if new:
+        msg = "Nuevas oportunidades técnicas:\n" + "\n".join(
+            f"• {r['name']} ({r['cat']}): 1m {pct(r['mom'])}, RSI {r['rsi']:.0f}. {r['why']}" for r in new)
+        msg += "\nNo es asesoramiento financiero."
+        print(msg)
+        if not demo:
+            try:
+                if not notify(msg): print("(Sin canal de aviso configurado: define NTFY_TOPIC o TELEGRAM_*)")
+            except Exception as e: print("Error enviando aviso:", e)
+    if not demo: json.dump({r["name"]: r["label"] for r in rows}, open("state.json", "w"), ensure_ascii=False)
