@@ -193,4 +193,16 @@ if __name__ == "__main__":
             try:
                 if not notify(msg): print("(Sin canal de aviso configurado: define NTFY_TOPIC o TELEGRAM_*)")
             except Exception as e: print("Error enviando aviso:", e)
+    # Resumen diario: se envía siempre, así sabes que el programa se ha ejecutado aunque no haya novedades
+    day = lambda r: r["h"]["c"][-1] / r["h"]["c"][-2] - 1 if len(r["h"]["c"]) > 1 else 0
+    top = sorted(rows, key=day, reverse=True)
+    fmt = lambda lst: ", ".join(f"{r['name']} {pct(day(r))}" for r in lst) or "ninguno"
+    summary = (f"☀️ Resumen {dt.date.today():%d/%m/%Y}\n"
+               f"Interesantes: {fmt([r for r in rows if r['label'] == 'Interesante'][:6])}\n"
+               f"A evitar: {fmt([r for r in rows if r['label'] == 'Evitar'][:6])}\n"
+               f"Mayores subidas (1 día): {fmt(top[:3])}\nMayores bajadas (1 día): {fmt(top[-3:][::-1])}")
+    print(summary)
+    if not demo:
+        try: notify(summary)
+        except Exception as e: print("Error enviando resumen:", e)
     if not demo: json.dump({r["name"]: r["label"] for r in rows}, open("state.json", "w"), ensure_ascii=False)
