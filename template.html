@@ -28,7 +28,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;borde
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
 let D=[],FX={},UPD="",P=[];try{P=JSON.parse(ls("pos")||"[]")}catch(e){}
-let API=ls("api")||"";let CASH=parseFloat(ls("cash"))||0;const S={tab:"mercado",sel:null,range:"6M",type:"candle",k:1,cat:"Todos",c:ls("cur")||"EUR",pre:null};
+let API=ls("api")||"";let CASH=parseFloat(ls("cash"))||0;const S={tab:"mercado",sel:null,range:"6M",type:"line",k:1,cat:"Todos",c:ls("cur")||"EUR",pre:null};
 const RG={"1M":22,"3M":65,"6M":130,"1A":260,"Máx":9999},save=()=>ls("pos",JSON.stringify(P));
 const LIVE={},A=t=>D.find(a=>a.ticker===t)||LIVE[t],last=a=>a.h.c[a.h.c.length-1],cl=v=>v>=0?"up":"dn",pc=v=>(v>=0?"+":"")+(v*100).toFixed(1)+"%";
 const nf=(n,d)=>n.toLocaleString("es-ES",{maximumFractionDigits:d===undefined?2:d}),pd=v=>Math.abs(v)<1?6:Math.abs(v)<10?4:2;
@@ -49,7 +49,7 @@ function chart(cv,d,o,h,l,c,cd,oh){
   for(let k=0;k<5;k++){const i=Math.round(k*(n-1)/4);g.fillStyle=mu;g.textAlign=k==0?"left":k==4?"right":"center";g.fillText(iso(d[i]),X(i),H-8)}
   g.textAlign="left";
   g.save();g.beginPath();g.rect(0,0,pl+(W-pl-pr)*prog,H);g.clip();
-  if(cd)for(let i=0;i<n;i++){g.strokeStyle=g.fillStyle=c[i]>=o[i]?up:dn;g.beginPath();g.moveTo(X(i),Y(h[i]));g.lineTo(X(i),Y(l[i]));g.stroke();g.fillRect(X(i)-Math.max(w*.35,.5),Y(Math.max(o[i],c[i])),Math.max(w*.7,1),Math.max(1,Math.abs(Y(o[i])-Y(c[i]))))}
+  if(cd)for(let i=0;i<n;i++){g.strokeStyle=g.fillStyle=c[i]>=o[i]?up:dn;g.shadowColor=g.fillStyle;g.shadowBlur=6;g.beginPath();g.moveTo(X(i),Y(h[i]));g.lineTo(X(i),Y(l[i]));g.stroke();g.fillRect(X(i)-Math.max(w*.35,.5),Y(Math.max(o[i],c[i])),Math.max(w*.7,1),Math.max(1,Math.abs(Y(o[i])-Y(c[i]))))}
   else{const gr=g.createLinearGradient(0,pt,0,H-pb);gr.addColorStop(0,col+"66");gr.addColorStop(1,col+"00");
    const path=()=>{g.beginPath();g.moveTo(X(0),Y(c[0]));for(let i=1;i<n-1;i++)g.quadraticCurveTo(X(i),Y(c[i]),(X(i)+X(i+1))/2,(Y(c[i])+Y(c[i+1]))/2);g.lineTo(X(n-1),Y(c[n-1]))};
    path();g.lineTo(X(n-1),H-pb);g.lineTo(X(0),H-pb);g.closePath();g.fillStyle=gr;g.fill();
