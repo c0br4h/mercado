@@ -1,0 +1,6 @@
+# Añade aquí los activos que quieras seguir: un ticker de Yahoo Finance por línea.
+# Formato:  TICKER   o   TICKER;Nombre que quieras
+# Ejemplos (quita el # para activarlos):
+# ASML.AS;ASML
+# ADA-USD;Cardano
+# VUSA.AS;Vanguard S&P 500 (VUSA)

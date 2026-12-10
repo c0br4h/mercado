@@ -1,6 +1,6 @@
 """Analizador de mercado automatizado. Uso: python analyzer.py [--demo]
 Descarga cotizaciones, puntua cada activo, avisa de oportunidades y genera docs/index.html"""
-import sys, os, json, html, datetime as dt, urllib.request, urllib.parse
+import sys, os, shutil, json, html, datetime as dt, urllib.request, urllib.parse
 import numpy as np, pandas as pd
 
 WATCHLIST = {  # nombre: (ticker Yahoo, divisa nativa o None)
@@ -21,8 +21,12 @@ WATCHLIST = {  # nombre: (ticker Yahoo, divisa nativa o None)
     "Divisas": {"EUR/USD": ("EURUSD=X", None), "EUR/GBP": ("EURGBP=X", None), "USD/JPY": ("JPY=X", None)},
 }
 CURRENCIES = ["EUR", "USD", "GBP", "JPY", "CHF"]
+WATCHLIST["Acciones"].update({"Amazon": ("AMZN", "USD"), "Alphabet": ("GOOGL", "USD"), "Meta": ("META", "USD"), "Tesla": ("TSLA", "USD"),
+    "JPMorgan": ("JPM", "USD"), "Visa": ("V", "USD"), "Walmart": ("WMT", "USD"), "Coca-Cola": ("KO", "USD"), "Netflix": ("NFLX", "USD"),
+    "AMD": ("AMD", "USD"), "BBVA": ("BBVA.MC", "EUR"), "Repsol": ("REP.MC", "EUR"), "Amadeus": ("AMS.MC", "EUR"), "CaixaBank": ("CABK.MC", "EUR")})
+WATCHLIST["ETFs / fondos"].update({"Invesco Nasdaq 100 (QQQ)": ("QQQ", "USD"), "iShares Core MSCI World (EUNL)": ("EUNL.DE", "EUR")})
 HORIZON = 20
-FUND_CATS = ("Acciones", "ETFs / fondos")
+FUND_CATS = ("Acciones", "ETFs / fondos", "Criptomonedas", "Meme coins", "Mis activos")
 # Coste anual (TER) manual por ticker si Yahoo no lo tiene. Ejemplo: {"VWCE.DE": 0.0019}. Verifica en el KID del fondo.
 TER_MANUAL = {}
 
@@ -69,15 +73,45 @@ def analyze(c):
                 f_hi=np.exp(centre + band) / last - 1)
 
 def load(tickers, demo):
+    """Devuelve {ticker: DataFrame Open/High/Low/Close}."""
     if demo:
-        rng = np.random.default_rng(1)
-        return {t: pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0003, 0.02, 300)))) for t in tickers}
+        rng = np.random.default_rng(1); idx = pd.bdate_range(end=dt.date.today(), periods=300); out = {}
+        for t in tickers:
+            c = pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0003, 0.02, 300))), index=idx)
+            out[t] = pd.DataFrame({"Open": c.shift(1).fillna(c), "High": c * 1.01, "Low": c * 0.99, "Close": c})
+        return out
     import yfinance as yf
     df = yf.download(tickers, period="2y", auto_adjust=True, group_by="ticker", progress=False)
+    if not isinstance(df.columns, pd.MultiIndex): df = pd.concat({tickers[0]: df}, axis=1)
     out = {}
     for t in tickers:
-        try: out[t] = df[t]["Close"]
+        try:
+            x = df[t][["Open", "High", "Low", "Close"]].dropna()
+            if len(x): out[t] = x
         except Exception: pass
+    return out
+
+def hist(x):
+    x = x.tail(520); idx = pd.DatetimeIndex(x.index)
+    if idx.tz is not None: idx = idx.tz_localize(None)
+    r = lambda col: [float(f"{v:.6g}") for v in x[col]]
+    return {"d": [int(v) for v in (idx.normalize() - pd.Timestamp("1970-01-01")).days],
+            "o": r("Open"), "h": r("High"), "l": r("Low"), "c": r("Close")}
+
+def extras(demo):
+    """Activos propios desde mis_activos.txt (TICKER o TICKER;Nombre)."""
+    out = {}
+    if not os.path.exists("mis_activos.txt"): return out
+    for line in open("mis_activos.txt", encoding="utf-8"):
+        parts = [x.strip() for x in line.split("#")[0].split(";")]
+        if not parts[0]: continue
+        t = parts[0].upper(); name = parts[1] if len(parts) > 1 and parts[1] else t; cur = "USD" if demo else None
+        if not demo:
+            try:
+                import yfinance as yf
+                c = yf.Ticker(t).fast_info.get("currency"); cur = c if c in CURRENCIES else None
+            except Exception: pass
+        out[name] = (t, cur)
     return out
 
 def pct(v): return f"{v*100:+.1f}%"
@@ -119,18 +153,11 @@ def get_fx(demo):
     if demo: return fx
     try:
         d = load(["EURUSD=X", "GBPUSD=X", "JPY=X", "CHF=X"], False)
-        last = lambda t: float(d[t].dropna().iloc[-1])
+        last = lambda t: float(d[t]["Close"].dropna().iloc[-1])
         fx.update(EUR=last("EURUSD=X"), GBP=last("GBPUSD=X"), JPY=1 / last("JPY=X"), CHF=1 / last("CHF=X"))
     except Exception as e:
         print("No pude obtener divisas, uso valores aproximados:", e)
     return fx
-
-PAGE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html"), encoding="utf-8").read()
-
-def build(rows, fx):
-    data = json.dumps(rows, ensure_ascii=False).replace("</", "<\\/")
-    return (PAGE.replace("__DATA__", data).replace("__FX__", json.dumps(fx)).replace("__CURS__", json.dumps(CURRENCIES))
-            .replace("__H__", str(HORIZON)).replace("__DATE__", f"{dt.date.today():%d/%m/%Y}"))
 
 if __name__ == "__main__":
     demo = "--demo" in sys.argv
@@ -139,16 +166,21 @@ if __name__ == "__main__":
         print("Aviso de prueba enviado." if ok else "No hay canal configurado (NTFY_TOPIC o TELEGRAM_*).")
         sys.exit()
     rows = []
-    for cat, items in WATCHLIST.items():
+    wl = dict(WATCHLIST); ex = extras(demo)
+    if ex: wl["Mis activos"] = ex
+    for cat, items in wl.items():
         data = load([t for t, _ in items.values()], demo)
         for name, (t, cur) in items.items():
-            a = analyze(data[t]) if t in data else None
-            if a: rows.append({"cat": cat, "name": name, "cur": cur, "ticker": t,
+            a = analyze(data[t]["Close"]) if t in data else None
+            if a: rows.append({"cat": cat, "name": name, "cur": cur, "ticker": t, "h": hist(data[t]),
                                "fund": fund(t, a["price"], demo) if cat in FUND_CATS else None, **{k: (float(v) if not isinstance(v, str) else v) for k, v in a.items()}})
             else: print(f"Sin datos suficientes: {name} ({t})")
     os.makedirs("docs", exist_ok=True)
-    open("docs/index.html", "w", encoding="utf-8").write(build(rows, get_fx(demo)))
-    print("Informe generado en docs/index.html")
+    shutil.copy("template.html", "docs/index.html")
+    with open("docs/data.json", "w", encoding="utf-8") as fh:
+        json.dump({"updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "fx": get_fx(demo),
+                   "cur": CURRENCIES, "assets": rows}, fh, ensure_ascii=False, separators=(",", ":"))
+    print("Panel generado en docs/ (", len(rows), "activos )")
     # Avisos: activos que pasan a "Interesante" respecto a la ultima ejecucion
     prev = json.load(open("state.json")) if os.path.exists("state.json") else {}
     new = [r for r in rows if r["label"] == "Interesante" and prev.get(r["name"]) != "Interesante"]

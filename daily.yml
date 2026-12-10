@@ -1,0 +1,33 @@
+name: Informe diario
+on:
+  schedule:
+    - cron: "30 6 * * *"   # todos los días, también fines de semana (cripto)
+  push:
+    paths: ["mis_activos.txt"]
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: "Enviar solo un aviso de prueba al móvil"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - if: ${{ inputs.test_alert }}
+        run: python analyzer.py --test-alert
+      - if: ${{ !inputs.test_alert }}
+        run: |
+          python analyzer.py
+          git config user.name "market-bot"; git config user.email "bot@users.noreply.github.com"
+          git add docs state.json; git commit -m "Informe $(date +%F)" || exit 0; git push
