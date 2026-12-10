@@ -1,7 +1,9 @@
 name: Informe diario
 on:
   schedule:
-    - cron: "30 6 * * 1-5"   # L-V 06:30 UTC (07:30 en Madrid en invierno)
+    - cron: "30 6 * * *"   # todos los días, también fines de semana (cripto)
+  push:
+    paths: ["mis_activos.txt"]
   workflow_dispatch:
     inputs:
       test_alert:
@@ -28,4 +30,4 @@ jobs:
         run: |
           python analyzer.py
           git config user.name "market-bot"; git config user.email "bot@users.noreply.github.com"
-          git add docs/index.html state.json; git commit -m "Informe $(date +%F)" || exit 0; git push
+          git add docs state.json; git commit -m "Informe $(date +%F)" || exit 0; git push
