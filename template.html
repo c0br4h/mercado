@@ -17,7 +17,7 @@ input{cursor:text}.tabs button{border:0;background:none;font-size:17px;font-weig
 .hm{position:relative;height:520px;border-radius:12px;overflow:hidden;margin-top:12px}
 .tile{position:absolute;border:1px solid var(--bg);padding:6px;overflow:hidden;cursor:pointer;font-size:12px;transition:filter .15s}
 .tile:hover{filter:brightness(1.3)}.tile b{display:block;font-size:13px}
-canvas{width:100%;height:440px;display:block}
+canvas{width:100%;height:440px;display:block;touch-action:pan-y}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.kv div{padding:10px;border:1px solid var(--line);border-radius:10px;font-size:14px}.kv small{display:block;color:var(--mut);margin-bottom:3px}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
 #res button{display:block;width:100%;text-align:left;margin-top:4px}h2{margin:.2em 0 .6em;font-size:18px}.mut{color:var(--mut);font-size:13px}
@@ -38,20 +38,32 @@ const day=s=>Math.floor(Date.parse(s)/864e5),iso=d=>new Date(d*864e5).toISOStrin
 const at=(a,d)=>{const i=a.h.d.findIndex(x=>x>=d);return a.h.c[i<0?a.h.c.length-1:i]};
 const gh=()=>{const m=location.hostname.match(/^(.+)\.github\.io$/),r=location.pathname.split("/")[1];return m&&r?`https://github.com/${m[1]}/${r}`:"#"};
 // Gráfica (velas o línea) con cursor
-function chart(cv,d,o,h,l,c,cd){
+function chart(cv,d,o,h,l,c,cd,oh){
  const g=cv.getContext("2d"),dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight,n=c.length;cv.width=W*dpr;cv.height=H*dpr;
- const st=getComputedStyle(document.documentElement),V=k=>st.getPropertyValue(k).trim(),fg=V("--fg"),mu=V("--mut"),ln=V("--line"),up=V("--up"),dn=V("--dn");
+ const st=getComputedStyle(document.documentElement),V=k=>st.getPropertyValue(k).trim(),fg=V("--fg"),bg=V("--bg"),mu=V("--mut"),ln=V("--line"),up=V("--up"),dn=V("--dn");
  const pl=8,pr=66,pt=22,pb=22,w=(W-pl-pr)/n;let lo=Math.min(...(cd?l:c)),hi=Math.max(...(cd?h:c));const sp=(hi-lo)||1;lo-=sp*.06;hi+=sp*.06;
  const X=i=>pl+(i+.5)*w,Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);
- const paint=hv=>{g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);g.font="11px system-ui";g.textBaseline="middle";g.textAlign="left";g.lineWidth=1;
+ let prog=0,cur=null;const col=c[n-1]>=c[0]?up:dn;
+ const paint=hv=>{cur=hv;g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);g.font="11px system-ui";g.textBaseline="middle";g.textAlign="left";g.lineWidth=1;
   for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);g.strokeStyle=ln;g.beginPath();g.moveTo(pl,y);g.lineTo(W-pr,y);g.stroke();g.fillStyle=mu;g.fillText(nf(v,pd(v)),W-pr+6,y)}
   for(let k=0;k<5;k++){const i=Math.round(k*(n-1)/4);g.fillStyle=mu;g.textAlign=k==0?"left":k==4?"right":"center";g.fillText(iso(d[i]),X(i),H-8)}
   g.textAlign="left";
+  g.save();g.beginPath();g.rect(0,0,pl+(W-pl-pr)*prog,H);g.clip();
   if(cd)for(let i=0;i<n;i++){g.strokeStyle=g.fillStyle=c[i]>=o[i]?up:dn;g.beginPath();g.moveTo(X(i),Y(h[i]));g.lineTo(X(i),Y(l[i]));g.stroke();g.fillRect(X(i)-Math.max(w*.35,.5),Y(Math.max(o[i],c[i])),Math.max(w*.7,1),Math.max(1,Math.abs(Y(o[i])-Y(c[i]))))}
-  else{g.strokeStyle=c[n-1]>=c[0]?up:dn;g.lineWidth=2;g.beginPath();c.forEach((v,i)=>i?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v)));g.stroke();g.lineWidth=1}
+  else{const gr=g.createLinearGradient(0,pt,0,H-pb);gr.addColorStop(0,col+"66");gr.addColorStop(1,col+"00");
+   const path=()=>{g.beginPath();g.moveTo(X(0),Y(c[0]));for(let i=1;i<n-1;i++)g.quadraticCurveTo(X(i),Y(c[i]),(X(i)+X(i+1))/2,(Y(c[i])+Y(c[i+1]))/2);g.lineTo(X(n-1),Y(c[n-1]))};
+   path();g.lineTo(X(n-1),H-pb);g.lineTo(X(0),H-pb);g.closePath();g.fillStyle=gr;g.fill();
+   path();g.strokeStyle=col;g.lineWidth=2.2;g.lineJoin="round";g.shadowColor=col;g.shadowBlur=14;g.stroke();g.shadowBlur=0;g.lineWidth=1}
+  g.restore();
+  const ly=Y(c[n-1]);g.setLineDash([3,4]);g.strokeStyle=col;g.globalAlpha=.6;g.beginPath();g.moveTo(pl,ly);g.lineTo(W-pr,ly);g.stroke();g.globalAlpha=1;g.setLineDash([]);
+  g.fillStyle=col;g.fillRect(W-pr+2,ly-9,pr-4,18);g.fillStyle="#fff";g.fillText(nf(c[n-1],pd(c[n-1])),W-pr+6,ly);
+  if(prog>.99&&!cd){g.globalAlpha=.25;g.fillStyle=col;g.beginPath();g.arc(X(n-1),ly,9,0,7);g.fill();g.globalAlpha=1;g.beginPath();g.arc(X(n-1),ly,4,0,7);g.fill()}
   if(hv!=null){g.strokeStyle=mu;g.setLineDash([4,4]);g.beginPath();g.moveTo(X(hv),pt);g.lineTo(X(hv),H-pb);g.stroke();g.setLineDash([]);
-   g.fillStyle=fg;g.fillText(iso(d[hv])+"   "+(cd?`Ap ${nf(o[hv],pd(o[hv]))}  Máx ${nf(h[hv],pd(h[hv]))}  Mín ${nf(l[hv],pd(l[hv]))}  Cierre ${nf(c[hv],pd(c[hv]))}`:nf(c[hv],pd(c[hv]))),pl+4,9)}};
- paint();cv.onmousemove=e=>{const r=cv.getBoundingClientRect();paint(Math.max(0,Math.min(n-1,Math.floor((e.clientX-r.left-pl)/w))))};cv.onmouseleave=()=>paint()}
+   g.fillStyle=col;g.strokeStyle=bg;g.lineWidth=2.5;g.shadowColor=col;g.shadowBlur=10;g.beginPath();g.arc(X(hv),Y(c[hv]),5.5,0,7);g.fill();g.stroke();g.shadowBlur=0;g.lineWidth=1;
+   if(!oh){g.fillStyle=fg;g.fillText(iso(d[hv])+"   "+(cd?`Ap ${nf(o[hv],pd(o[hv]))}  Máx ${nf(h[hv],pd(h[hv]))}  Mín ${nf(l[hv],pd(l[hv]))}  Cierre ${nf(c[hv],pd(c[hv]))}`:nf(c[hv],pd(c[hv]))),pl+4,9)}}};
+ const mv=x=>{const i=Math.max(0,Math.min(n-1,Math.floor((x-cv.getBoundingClientRect().left-pl)/w)));paint(i);oh&&oh(i)},bye=()=>{paint();oh&&oh(null)};
+ const t0=performance.now(),step=()=>{const p=Math.min(1,(performance.now()-t0)/900);prog=1-(1-p)**3;paint(cur);if(p<1)requestAnimationFrame(step)};step();
+ cv.onmousemove=e=>mv(e.clientX);cv.ontouchstart=cv.ontouchmove=e=>mv(e.touches[0].clientX);cv.onmouseleave=cv.ontouchend=bye}
 // Mapa de calor (treemap)
 function tm(it,x,y,w,h,out){if(it.length===1){out.push({a:it[0].a,x,y,w,h});return}
  const tot=it.reduce((s,i)=>s+i.w,0);let acc=0,k=0;for(;k<it.length-1;k++){acc+=it[k].w;if(acc>=tot/2)break}k=Math.min(k+1,it.length-1);
@@ -102,17 +114,18 @@ function vActivo(){
   if(a.cat==="ETFs / fondos")kv.push(["Coste anual (TER)",f.ter!=null?(f.ter*100).toFixed(2)+"%":"—"])}
  if(a.ex)kv.push(...a.ex);
  $("#main").innerHTML=`<div class="card"><input id="q" placeholder="🔍 Buscar acción, ETF, cripto… (nombre o ticker)" style="width:100%"><div id="res"></div>${API?"":`<p class="mut">Para buscar cualquier activo del mundo, pega la dirección de tu intermediario de Cloudflare: <input id="api" placeholder="https://….workers.dev" style="width:55%"> <button data-a="saveapi">Guardar</button></p>`}</div>
- <div class="card"><div class="row"><div><h2 style="margin:0">${esc(a.name)} <span class="mut">${esc(a.ticker)}</span></h2><div style="font-size:26px;font-weight:700">${mon(last(a),a.cur)} <span class="${cl(chg(a,1))}" style="font-size:15px">${pc(chg(a,1))} hoy</span></div></div><span style="flex:1"></span>
+ <div class="card"><div class="row"><div><h2 style="margin:0">${esc(a.name)} <span class="mut">${esc(a.ticker)}</span></h2><div id="big" style="font-size:26px;font-weight:700">${mon(last(a),a.cur)} <span class="${cl(chg(a,1))}" style="font-size:15px">${pc(chg(a,1))} hoy</span></div></div><span style="flex:1"></span>
  ${Object.keys(RG).map(r=>`<button class="chip ${S.range===r?"on":""}" data-a="range" data-v="${r}">${r}</button>`).join("")}
  <button class="chip ${S.type==="candle"?"on":""}" data-a="type" data-v="candle">Velas</button><button class="chip ${S.type==="line"?"on":""}" data-a="type" data-v="line">Línea</button></div><canvas id="cv"></canvas></div>
  <div class="card"><div class="kv">${kv.map(([k,v])=>`<div><small>${k}</small>${v}</div>`).join("")}</div><p class="mut">${esc(a.why)}</p>${a.sum?`<p class="mut">${esc(a.sum)}</p>`:""}<button data-a="buy" data-v="${esc(a.ticker)}">➕ Añadir a mi cartera</button> <a class="mut" target="_blank" href="${gh()}/edit/main/mis_activos.txt">🔔 Recibir avisos de este activo (añade «${esc(a.ticker)}» al archivo)</a></div>`;
- const m=Math.min(n,RG[S.range]),s=n-m,sl=x=>x.slice(s).map(v=>v*tf);chart($("#cv"),a.h.d.slice(s),sl(a.h.o),sl(a.h.h),sl(a.h.l),sl(c),S.type==="candle")}
+ const m=Math.min(n,RG[S.range]),s=n-m,sl=x=>x.slice(s).map(v=>v*tf);const ds=a.h.d.slice(s),cs=sl(c),big=$("#big"),orig=big.innerHTML;
+ chart($("#cv"),ds,sl(a.h.o),sl(a.h.h),sl(a.h.l),cs,S.type==="candle",i=>{if(i==null){big.innerHTML=orig;return}const v=cs[i],p=v/cs[0]-1;big.innerHTML=`${nf(v,pd(v))}${a.cur?" "+S.c:""} <span class="${cl(p)}" style="font-size:15px">${pc(p)} · ${iso(ds[i])}</span>`})}
 const rowsP=()=>P.map((p,i)=>{const a=A(p.t);if(!a)return null;const b=at(a,day(p.d));return{...p,i,a,b,v:p.amt*last(a)/b}}).filter(Boolean);
 function ser(R){const ds=[...new Set(R.flatMap(r=>r.a.h.d.filter(x=>x>=day(r.d))))].sort((x,y)=>x-y),pt=R.map(()=>0);
  return{d:ds,c:ds.map(d=>R.reduce((s,r,j)=>{const h=r.a.h.d;if(d<day(r.d))return s;while(pt[j]<h.length-1&&h[pt[j]+1]<=d)pt[j]++;return s+r.amt*r.a.h.c[pt[j]]/r.b},0))}}
 function vCartera(){
  const R=rowsP(),inv=R.reduce((s,r)=>s+r.amt,0),val=R.reduce((s,r)=>s+r.v,0),today=iso(Math.floor(Date.now()/864e5));
- $("#main").innerHTML=`<div class="card"><h2>Añadir inversión</h2><div class="row"><select id="fa">${[...D,...Object.values(LIVE)].sort((x,y)=>x.name.localeCompare(y.name)).map(a=>`<option value="${esc(a.ticker)}" ${a.ticker===S.pre?"selected":""}>${esc(a.name)} (${esc(a.ticker)})</option>`).join("")}</select>
+ $("#main").innerHTML=`<div class="card"><h2>Añadir inversión</h2><div class="row"><div style="flex:1 1 100%"><input id="pq" placeholder="🔍 Busca cualquier acción, ETF o cripto para añadir…" style="width:100%"><div id="pres"></div>${API?"":`<p class="mut">Para buscar cualquier activo del mundo, configura tu intermediario en la pestaña Activo. Mientras tanto solo busca entre los de tu lista.</p>`}<div id="sel" class="mut" style="margin-top:6px">${S.pre&&A(S.pre)?"✔ "+esc(A(S.pre).name)+" ("+esc(S.pre)+")":"Ningún activo elegido"}</div></div>
  <input id="fm" type="number" min="0" placeholder="Importe invertido (€)"><input id="fd" type="date" max="${today}" value="${today}"><button data-a="add">Añadir</button><span style="flex:1"></span>
  <label class="mut">Efectivo en cuenta (€) <input id="cash" type="number" min="0" value="${CASH}" style="width:120px"></label></div>
  <p class="mut">Se guarda solo en este navegador (no en otros dispositivos). La ganancia usa el precio en la divisa original del activo y no incluye el efecto del tipo de cambio.</p></div>
@@ -123,20 +136,22 @@ function vCartera(){
 function pills(){const R=rowsP(),inv=R.reduce((s,r)=>s+r.amt,0),val=R.reduce((s,r)=>s+r.v,0);$("#pi").innerHTML=`📈 ${eur(val)} <span class="${cl(val-inv)}">${inv?pc(val/inv-1):""}</span>`;$("#pc").textContent="💶 "+eur(CASH)}
 function render(){$("#tabs").innerHTML=[["mercado","Mercado"],["activo","Activo"],["cartera","Mi cartera"]].map(([k,l])=>`<button class="${S.tab===k?"on":""}" data-a="tab" data-v="${k}">${l}</button>`).join("");
  $("#th").textContent=document.documentElement.dataset.theme==="dark"?"☀️ Claro":"🌙 Oscuro";({mercado:vMercado,activo:vActivo,cartera:vCartera})[S.tab]();pills()}
+const pickDone=t=>{S.pre=t;const a=A(t);$("#sel").textContent=a?"✔ "+a.name+" ("+t+")":"";$("#pres").innerHTML="";$("#pq").value=""};
 const go=(t,a)=>{S.tab=t;if(a)S.sel=a;render();scrollTo(0,0)};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(e.target.closest("#th")){const n=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=n;ls("theme",n);render();return}
  if(!b||/SELECT|INPUT/.test(b.tagName))return;const a=b.dataset.a,v=b.dataset.v;
  if(a==="tab")go(v);else if(a==="t")go("activo",v);else if(a==="cat"){S.cat=v;render()}else if(a==="range"){S.range=v;render()}else if(a==="type"){S.type=v;render()}
  else if(a==="live"){$("#res").insertAdjacentHTML("afterbegin",'<p class="mut">Cargando…</p>');loadLive(v).then(x=>go("activo",x.ticker)).catch(()=>alert("No pude cargar ese activo. Prueba con otro o revisa el intermediario."))}else if(a==="saveapi"){const u=$("#api").value.trim().replace(/\/$/,"");if(u){API=u;ls("api",u);render()}}else if(a==="buy"){S.pre=v;go("cartera")}else if(a==="del"){P.splice(+v,1);save();render()}
- else if(a==="add"){const t=$("#fa").value,amt=parseFloat($("#fm").value),d=$("#fd").value;if(!(amt>0)||!d)return alert("Pon un importe y una fecha");P.push({t,amt,d});save();S.pre=null;render()}});
+ else if(a==="pick")pickDone(v);else if(a==="pickl"){loadLive(v).then(x=>pickDone(x.ticker)).catch(()=>alert("No pude cargar ese activo."))}
+ else if(a==="add"){const t=S.pre,amt=parseFloat($("#fm").value),d=$("#fd").value;if(!t||!(amt>0)||!d)return alert("Elige un activo, un importe y una fecha");P.push({t,amt,d});save();S.pre=null;render()}});
 document.addEventListener("change",e=>{const t=e.target;if(t.id==="cur"){S.c=t.value;ls("cur",S.c);render()}else if(t.dataset.a==="k"){S.k=+t.value;render()}else if(t.id==="cash"){CASH=parseFloat(t.value)||0;ls("cash",CASH);pills()}});
-let st;document.addEventListener("input",e=>{if(e.target.id!=="q")return;const v=e.target.value.trim(),lv=v.toLowerCase(),res=$("#res");
+let st;document.addEventListener("input",e=>{const id=e.target.id;if(id!=="q"&&id!=="pq")return;const pf=id==="pq",ta=pf?"pick":"t",tl=pf?"pickl":"live",v=e.target.value.trim(),lv=v.toLowerCase(),res=$(pf?"#pres":"#res");
  const loc=lv?[...D,...Object.values(LIVE)].filter(a=>(a.name+" "+a.ticker).toLowerCase().includes(lv)).slice(0,6):[];
- const btn=a=>`<button data-a="t" data-v="${esc(a.ticker)}">${esc(a.name)} <span class="mut">${esc(a.ticker)} · ${esc(a.cat)}</span></button>`;
+ const btn=a=>`<button data-a="${ta}" data-v="${esc(a.ticker)}">${esc(a.name)} <span class="mut">${esc(a.ticker)} · ${esc(a.cat)}</span></button>`;
  res.innerHTML=loc.map(btn).join("");clearTimeout(st);if(!v||!API)return;
- st=setTimeout(()=>fetch(API+"/search?q="+encodeURIComponent(v)).then(r=>r.json()).then(j=>{if($("#q").value.trim()!==v)return;
+ st=setTimeout(()=>fetch(API+"/search?q="+encodeURIComponent(v)).then(r=>r.json()).then(j=>{if($("#"+id).value.trim()!==v)return;
   const qs=(j.quotes||[]).filter(x=>x.symbol&&!loc.some(a=>a.ticker===x.symbol));
-  res.innerHTML=loc.map(btn).join("")+qs.map(x=>`<button data-a="live" data-v="${esc(x.symbol)}">🌐 ${esc(x.longname||x.shortname||x.symbol)} <span class="mut">${esc(x.symbol)} · ${esc(x.exchDisp||"")} · ${esc(x.typeDisp||"")}</span></button>`).join("")||'<p class="mut">Sin resultados.</p>'})
+  res.innerHTML=loc.map(btn).join("")+qs.map(x=>`<button data-a="${tl}" data-v="${esc(x.symbol)}">🌐 ${esc(x.longname||x.shortname||x.symbol)} <span class="mut">${esc(x.symbol)} · ${esc(x.exchDisp||"")} · ${esc(x.typeDisp||"")}</span></button>`).join("")||'<p class="mut">Sin resultados.</p>'})
   .catch(()=>res.insertAdjacentHTML("beforeend",'<p class="mut">No pude contactar con tu intermediario. Revisa la dirección.</p>')),350)});
 addEventListener("mousemove",e=>{const s=document.documentElement.style;s.setProperty("--mx",e.clientX+"px");s.setProperty("--my",e.clientY+"px")});
 let rt;addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>D.length&&render(),250)});
