@@ -202,7 +202,10 @@ if __name__ == "__main__":
                f"A evitar: {fmt([r for r in rows if r['label'] == 'Evitar'][:6])}\n"
                f"Mayores subidas (1 día): {fmt(top[:3])}\nMayores bajadas (1 día): {fmt(top[-3:][::-1])}")
     print(summary)
-    if not demo:
-        try: notify(summary)
+    today = dt.date.today().isoformat()
+    already = os.getenv("GITHUB_EVENT_NAME") == "schedule" and prev.get("_summary") == today  # evita duplicados con la ejecución de respaldo
+    sent = already
+    if not demo and not already:
+        try: sent = bool(notify(summary))
         except Exception as e: print("Error enviando resumen:", e)
-    if not demo: json.dump({r["name"]: r["label"] for r in rows}, open("state.json", "w"), ensure_ascii=False)
+    if not demo: json.dump({**{r["name"]: r["label"] for r in rows}, "_summary": today if sent else prev.get("_summary")}, open("state.json", "w"), ensure_ascii=False)
