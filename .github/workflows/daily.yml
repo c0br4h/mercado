@@ -11,6 +11,10 @@ on:
         description: "Enviar solo un aviso de prueba al móvil"
         type: boolean
         default: false
+      source:
+        description: "Origen (déjalo como está)"
+        type: string
+        default: "manual"
 permissions:
   contents: write
 jobs:
@@ -20,6 +24,7 @@ jobs:
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      RUN_SOURCE: ${{ inputs.source }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
