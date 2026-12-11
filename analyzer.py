@@ -161,6 +161,7 @@ def get_fx(demo):
 
 if __name__ == "__main__":
     demo = "--demo" in sys.argv
+    print("Origen de la ejecución:", os.getenv("GITHUB_EVENT_NAME") or "local", "| source =", os.getenv("RUN_SOURCE") or "-")
     if "--test-alert" in sys.argv:
         ok = notify("Prueba: tu bot de mercado funciona correctamente.")
         print("Aviso de prueba enviado." if ok else "No hay canal configurado (NTFY_TOPIC o TELEGRAM_*).")
