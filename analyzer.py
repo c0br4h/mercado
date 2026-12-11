@@ -203,9 +203,11 @@ if __name__ == "__main__":
                f"Mayores subidas (1 día): {fmt(top[:3])}\nMayores bajadas (1 día): {fmt(top[-3:][::-1])}")
     print(summary)
     today = dt.date.today().isoformat()
-    already = (os.getenv("GITHUB_EVENT_NAME") == "schedule" or os.getenv("RUN_SOURCE") == "cron") and prev.get("_summary") == today  # evita duplicados con la ejecución de respaldo
+    auto = os.getenv("GITHUB_EVENT_NAME") == "schedule" or os.getenv("RUN_SOURCE") == "cron"  # ejecución automática (no manual)
+    already = auto and prev.get("_summary") == today  # evita duplicados entre las ejecuciones automáticas del mismo día
     sent = already
     if not demo and not already:
         try: sent = bool(notify(summary))
         except Exception as e: print("Error enviando resumen:", e)
-    if not demo: json.dump({**{r["name"]: r["label"] for r in rows}, "_summary": today if sent else prev.get("_summary")}, open("state.json", "w"), ensure_ascii=False)
+    print("Resumen de Telegram:", "omitido (ya se envió hoy en una ejecución automática)" if already else "enviado" if sent else "NO enviado (revisa los secretos TELEGRAM_TOKEN y TELEGRAM_CHAT_ID)")
+    if not demo: json.dump({**{r["name"]: r["label"] for r in rows}, "_summary": today if (sent and auto) else prev.get("_summary")}, open("state.json", "w"), ensure_ascii=False)
