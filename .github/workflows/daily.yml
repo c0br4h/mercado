@@ -1,7 +1,8 @@
 name: Informe diario
 on:
   schedule:
-    - cron: "30 6 * * *"   # todos los días, también fines de semana (cripto)
+    - cron: "17 6 * * *"   # principal: 07:17 Madrid (invierno), todos los días
+    - cron: "17 8 * * *"   # respaldo por si GitHub se salta la primera
   push:
     paths: ["mis_activos.txt"]
   workflow_dispatch:
