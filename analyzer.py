@@ -209,25 +209,26 @@ def load_intraday(tickers, demo):
         except Exception: pass
     return out
 
-def moves(rows, intra, now, cool):
-    out = []
+def moves(rows, intra, now, cool, scale=1.0):
+    out = []; fresh = 0
     for r in rows:
         sr = intra.get(r["ticker"])
         if sr is None: continue
         ts = sr.index[-1]
         if ts.tzinfo is None: ts = ts.tz_localize("UTC")
         if (now - ts.to_pydatetime()).total_seconds() > 1500: continue  # sin datos recientes: mercado cerrado
+        fresh += 1
         ref = sr[sr.index <= sr.index[-1] - pd.Timedelta(minutes=60)]
         if ref.empty: continue
         price = float(sr.iloc[-1]); h1 = price / float(ref.iloc[-1]) - 1
         hc = r["h"]["c"]; day = price / hc[-2] - 1 if len(hc) > 1 else 0
-        t1, td = (x / 100 for x in TH.get(r["cat"], (2, 5)))
+        t1, td = (x / 100 * scale for x in TH.get(r["cat"], (2, 5)))
         if abs(h1) >= t1 or abs(day) >= td:
             d = "up" if (h1 if abs(h1) >= t1 else day) > 0 else "down"; key = f"mov:{r['name']}:{d}"
             if now.timestamp() - cool.get(key, 0) < 4 * 3600: continue  # no repetir el mismo aviso en 4 horas
             cool[key] = now.timestamp()
             out.append(f"{'🚀' if d == 'up' else '🔻'} {r['name']}: {pct(h1)} en 1 h, {pct(day)} hoy")
-    return out
+    return out, fresh
 
 def summary_text(title, rows, weekend, now):
     rr = [r for r in rows if r["cat"] in CRYPTO] if weekend else rows
@@ -249,6 +250,7 @@ def send(msg, demo):
 
 if __name__ == "__main__":
     demo = "--demo" in sys.argv
+    TEST = "--test-moves" in sys.argv
     event, src = os.getenv("GITHUB_EVENT_NAME", ""), os.getenv("RUN_SOURCE", "")
     print("Origen de la ejecución:", event or "local", "| source =", src or "-")
     if "--test-alert" in sys.argv:
@@ -258,7 +260,7 @@ if __name__ == "__main__":
     now = dt.datetime.now(dt.timezone.utc); st = load_state()
     auto = event == "schedule" or src == "cron"
     due = due_summaries(now, st["sent"]) if auto else []
-    full = demo or not auto or bool(due)  # modo completo: regenera el panel; si no, vigilancia rápida
+    full = demo or (not auto and not TEST) or bool(due)  # modo completo: regenera el panel; si no, vigilancia rápida
     print("Modo:", "completo" if full else "vigilancia rápida", "| resúmenes pendientes:", [d[1] for d in due])
     rows = []
     wl = dict(WATCHLIST); ex = extras(demo)
@@ -280,8 +282,9 @@ if __name__ == "__main__":
         print("Panel generado en docs/ (", len(rows), "activos )")
     try: intra = load_intraday([r["ticker"] for r in rows], demo)
     except Exception as e: print("No pude cargar datos de minutos:", e); intra = {}
-    mv = moves(rows, intra, now, st["cool"])
-    if mv: send("⚡ Movimientos ahora mismo:\n" + "\n".join(mv[:12]) + "\nNo es asesoramiento financiero.", demo)
+    mv, fresh = moves(rows, intra, now, {} if TEST else st["cool"], 0.02 if TEST else 1.0)
+    print(f"Vigilancia: {len(rows)} activos · {fresh} con precios recientes · movimientos para avisar: {len(mv)}")
+    if mv: send(("🧪 PRUEBA (umbrales mínimos) · " if TEST else "") + "⚡ Movimientos ahora mismo:\n" + "\n".join(mv[:12]) + "\nNo es asesoramiento financiero.", demo)
     new = [r for r in rows if r["label"] == "Interesante" and st["labels"].get(r["name"]) != "Interesante"
            and now.timestamp() - st["cool"].get("lab:" + r["name"], 0) > 12 * 3600]
     if new:
@@ -292,7 +295,7 @@ if __name__ == "__main__":
         ok = send(summary_text(title, rows, weekend, now), demo)
         print(f"Resumen «{title}»:", "enviado" if ok else "NO enviado (se reintentará en la siguiente ejecución)")
         if ok: st["sent"].append(k)
-    if not auto: send(summary_text("Resumen manual", rows, False, now), demo)
+    if not auto and not TEST: send(summary_text("Resumen manual", rows, False, now), demo)
     st["labels"] = {r["name"]: r["label"] for r in rows}
     keep = (now - dt.timedelta(days=3)).date().isoformat()
     st["sent"] = [k for k in st["sent"] if k[:10] >= keep]
