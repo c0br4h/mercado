@@ -10,6 +10,10 @@ on:
         description: "Enviar solo un aviso de prueba al móvil"
         type: boolean
         default: false
+      test_moves:
+        description: "Probar avisos de movimiento (umbrales mínimos)"
+        type: boolean
+        default: false
       source:
         description: "Origen (déjalo como está)"
         type: string
@@ -40,7 +44,9 @@ jobs:
       - run: pip install -r requirements.txt
       - if: ${{ inputs.test_alert }}
         run: python analyzer.py --test-alert
-      - if: ${{ !inputs.test_alert }}
+      - if: ${{ inputs.test_moves }}
+        run: python analyzer.py --test-moves
+      - if: ${{ !inputs.test_alert && !inputs.test_moves }}
         run: |
           python analyzer.py
           git config user.name "market-bot"; git config user.email "bot@users.noreply.github.com"
