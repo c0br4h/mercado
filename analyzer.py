@@ -2,6 +2,7 @@
 Descarga cotizaciones, puntua cada activo, avisa de oportunidades y genera docs/index.html"""
 import sys, os, shutil, json, html, datetime as dt, urllib.request, urllib.parse
 import numpy as np, pandas as pd
+from zoneinfo import ZoneInfo
 
 WATCHLIST = {  # nombre: (ticker Yahoo, divisa nativa o None)
     "Índices": {"S&P 500": ("^GSPC", None), "Nasdaq 100": ("^NDX", None), "IBEX 35": ("^IBEX", None),
@@ -144,7 +145,11 @@ def notify(msg):
     tok, chat = os.getenv("TELEGRAM_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     if tok and chat:
         body = urllib.parse.urlencode({"chat_id": chat, "text": msg}).encode()
-        urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data=body, timeout=15); sent = True
+        try:
+            r = urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data=body, timeout=15)
+            print("Telegram respondió:", r.status); sent = True
+        except urllib.error.HTTPError as e:
+            print("Telegram rechazó el mensaje:", e.code, e.read().decode("utf-8", "ignore")[:300]); raise
     return sent
 
 def get_fx(demo):
@@ -159,13 +164,102 @@ def get_fx(demo):
         print("No pude obtener divisas, uso valores aproximados:", e)
     return fx
 
+CRYPTO = ("Criptomonedas", "Meme coins")
+# Resúmenes: (clave, título, zona horaria, hora, minuto). Se envían en la primera ejecución dentro de la hora siguiente.
+SUMMARIES = [("eu_open", "Apertura de Europa", "Europe/Madrid", 9, 0), ("eu_close", "Cierre de Europa", "Europe/Madrid", 17, 30),
+             ("us_open", "Apertura de EE. UU.", "America/New_York", 9, 30), ("us_close", "Cierre de EE. UU.", "America/New_York", 16, 0)]
+CRYPTO_WEEKEND = [("cr_am", "Criptomonedas · mañana", "Europe/Madrid", 9, 0), ("cr_pm", "Criptomonedas · noche", "Europe/Madrid", 22, 0)]
+# Umbrales de aviso inmediato en % (movimiento en 1 hora, movimiento en el día)
+TH = {"Índices": (0.7, 2), "Acciones": (2, 5), "ETFs / fondos": (1, 3), "Criptomonedas": (3, 7), "Meme coins": (6, 15),
+      "Materias primas": (1.5, 4), "Divisas": (0.5, 1.5), "Mis activos": (2, 5)}
+
+def due_summaries(now, sent):
+    out = []
+    for weekend, lst in ((False, SUMMARIES), (True, CRYPTO_WEEKEND)):
+        for key, title, tz, h, m in lst:
+            loc = now.astimezone(ZoneInfo(tz))
+            if (loc.weekday() >= 5) != weekend: continue
+            start = loc.replace(hour=h, minute=m, second=0, microsecond=0); k = f"{loc.date()}:{key}"
+            if 0 <= (loc - start).total_seconds() < 3600 and k not in sent: out.append((k, title, weekend))
+    return out
+
+def load_state():
+    try: s = json.load(open("state.json"))
+    except Exception: s = {}
+    if "labels" not in s: s = {"labels": {k: v for k, v in s.items() if not k.startswith("_") and isinstance(v, str)}}
+    s.setdefault("sent", []); s.setdefault("cool", {}); return s
+
+def load_intraday(tickers, demo):
+    """Series de cierres cada 5 minutos del día (para detectar movimientos)."""
+    if demo:
+        idx = pd.date_range(end=pd.Timestamp.now(tz="UTC").floor("5min"), periods=60, freq="5min"); out = {}
+        for i, t in enumerate(tickers):
+            sr = pd.Series(100.0, index=idx)
+            if i % 10 == 0: sr.iloc[-8:] *= 1.08
+            out[t] = sr
+        return out
+    import yfinance as yf
+    df = yf.download(tickers, period="1d", interval="5m", group_by="ticker", progress=False)
+    if not isinstance(df.columns, pd.MultiIndex): df = pd.concat({tickers[0]: df}, axis=1)
+    out = {}
+    for t in tickers:
+        try:
+            sr = df[t]["Close"].dropna()
+            if len(sr) > 2: out[t] = sr
+        except Exception: pass
+    return out
+
+def moves(rows, intra, now, cool):
+    out = []
+    for r in rows:
+        sr = intra.get(r["ticker"])
+        if sr is None: continue
+        ts = sr.index[-1]
+        if ts.tzinfo is None: ts = ts.tz_localize("UTC")
+        if (now - ts.to_pydatetime()).total_seconds() > 1500: continue  # sin datos recientes: mercado cerrado
+        ref = sr[sr.index <= sr.index[-1] - pd.Timedelta(minutes=60)]
+        if ref.empty: continue
+        price = float(sr.iloc[-1]); h1 = price / float(ref.iloc[-1]) - 1
+        hc = r["h"]["c"]; day = price / hc[-2] - 1 if len(hc) > 1 else 0
+        t1, td = (x / 100 for x in TH.get(r["cat"], (2, 5)))
+        if abs(h1) >= t1 or abs(day) >= td:
+            d = "up" if (h1 if abs(h1) >= t1 else day) > 0 else "down"; key = f"mov:{r['name']}:{d}"
+            if now.timestamp() - cool.get(key, 0) < 4 * 3600: continue  # no repetir el mismo aviso en 4 horas
+            cool[key] = now.timestamp()
+            out.append(f"{'🚀' if d == 'up' else '🔻'} {r['name']}: {pct(h1)} en 1 h, {pct(day)} hoy")
+    return out
+
+def summary_text(title, rows, weekend, now):
+    rr = [r for r in rows if r["cat"] in CRYPTO] if weekend else rows
+    day = lambda r: r["h"]["c"][-1] / r["h"]["c"][-2] - 1 if len(r["h"]["c"]) > 1 else 0
+    top = sorted(rr, key=day, reverse=True)
+    fmt = lambda lst: ", ".join(f"{r['name']} {pct(day(r))}" for r in lst) or "ninguno"
+    return (f"📊 {title} · {now.astimezone(ZoneInfo('Europe/Madrid')):%d/%m %H:%M}\n"
+            f"Interesantes: {fmt([r for r in rr if r['label'] == 'Interesante'][:6])}\n"
+            f"A evitar: {fmt([r for r in rr if r['label'] == 'Evitar'][:6])}\n"
+            f"Mayores subidas (1 día): {fmt(top[:3])}\nMayores bajadas (1 día): {fmt(top[-3:][::-1])}")
+
+def send(msg, demo):
+    print(msg)
+    if demo: return False
+    try: ok = bool(notify(msg))
+    except Exception as e: print("Error enviando:", e); return False
+    if not ok: print("(Sin canal de aviso configurado: define NTFY_TOPIC o TELEGRAM_*)")
+    return ok
+
 if __name__ == "__main__":
     demo = "--demo" in sys.argv
-    print("Origen de la ejecución:", os.getenv("GITHUB_EVENT_NAME") or "local", "| source =", os.getenv("RUN_SOURCE") or "-")
+    event, src = os.getenv("GITHUB_EVENT_NAME", ""), os.getenv("RUN_SOURCE", "")
+    print("Origen de la ejecución:", event or "local", "| source =", src or "-")
     if "--test-alert" in sys.argv:
         ok = notify("Prueba: tu bot de mercado funciona correctamente.")
         print("Aviso de prueba enviado." if ok else "No hay canal configurado (NTFY_TOPIC o TELEGRAM_*).")
         sys.exit()
+    now = dt.datetime.now(dt.timezone.utc); st = load_state()
+    auto = event == "schedule" or src == "cron"
+    due = due_summaries(now, st["sent"]) if auto else []
+    full = demo or not auto or bool(due)  # modo completo: regenera el panel; si no, vigilancia rápida
+    print("Modo:", "completo" if full else "vigilancia rápida", "| resúmenes pendientes:", [d[1] for d in due])
     rows = []
     wl = dict(WATCHLIST); ex = extras(demo)
     if ex: wl["Mis activos"] = ex
@@ -174,41 +268,33 @@ if __name__ == "__main__":
         for name, (t, cur) in items.items():
             a = analyze(data[t]["Close"]) if t in data else None
             if a: rows.append({"cat": cat, "name": name, "cur": cur, "ticker": t, "h": hist(data[t]),
-                               "fund": fund(t, a["price"], demo) if cat in FUND_CATS else None, **{k: (float(v) if not isinstance(v, str) else v) for k, v in a.items()}})
+                               "fund": fund(t, a["price"], demo) if (full and cat in FUND_CATS) else None,
+                               **{k: (float(v) if not isinstance(v, str) else v) for k, v in a.items()}})
             else: print(f"Sin datos suficientes: {name} ({t})")
-    os.makedirs("docs", exist_ok=True)
-    shutil.copy("template.html", "docs/index.html")
-    with open("docs/data.json", "w", encoding="utf-8") as fh:
-        json.dump({"updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "fx": get_fx(demo),
-                   "cur": CURRENCIES, "assets": rows}, fh, ensure_ascii=False, separators=(",", ":"))
-    print("Panel generado en docs/ (", len(rows), "activos )")
-    # Avisos: activos que pasan a "Interesante" respecto a la ultima ejecucion
-    prev = json.load(open("state.json")) if os.path.exists("state.json") else {}
-    new = [r for r in rows if r["label"] == "Interesante" and prev.get(r["name"]) != "Interesante"]
+    if full:
+        os.makedirs("docs", exist_ok=True)
+        shutil.copy("template.html", "docs/index.html")
+        with open("docs/data.json", "w", encoding="utf-8") as fh:
+            json.dump({"updated": now.strftime("%Y-%m-%d %H:%M UTC"), "fx": get_fx(demo), "cur": CURRENCIES, "assets": rows},
+                      fh, ensure_ascii=False, separators=(",", ":"))
+        print("Panel generado en docs/ (", len(rows), "activos )")
+    try: intra = load_intraday([r["ticker"] for r in rows], demo)
+    except Exception as e: print("No pude cargar datos de minutos:", e); intra = {}
+    mv = moves(rows, intra, now, st["cool"])
+    if mv: send("⚡ Movimientos ahora mismo:\n" + "\n".join(mv[:12]) + "\nNo es asesoramiento financiero.", demo)
+    new = [r for r in rows if r["label"] == "Interesante" and st["labels"].get(r["name"]) != "Interesante"
+           and now.timestamp() - st["cool"].get("lab:" + r["name"], 0) > 12 * 3600]
     if new:
-        msg = "Nuevas oportunidades técnicas:\n" + "\n".join(
-            f"• {r['name']} ({r['cat']}): 1m {pct(r['mom'])}, RSI {r['rsi']:.0f}. {r['why']}" for r in new)
-        msg += "\nNo es asesoramiento financiero."
-        print(msg)
-        if not demo:
-            try:
-                if not notify(msg): print("(Sin canal de aviso configurado: define NTFY_TOPIC o TELEGRAM_*)")
-            except Exception as e: print("Error enviando aviso:", e)
-    # Resumen diario: se envía siempre, así sabes que el programa se ha ejecutado aunque no haya novedades
-    day = lambda r: r["h"]["c"][-1] / r["h"]["c"][-2] - 1 if len(r["h"]["c"]) > 1 else 0
-    top = sorted(rows, key=day, reverse=True)
-    fmt = lambda lst: ", ".join(f"{r['name']} {pct(day(r))}" for r in lst) or "ninguno"
-    summary = (f"☀️ Resumen {dt.date.today():%d/%m/%Y}\n"
-               f"Interesantes: {fmt([r for r in rows if r['label'] == 'Interesante'][:6])}\n"
-               f"A evitar: {fmt([r for r in rows if r['label'] == 'Evitar'][:6])}\n"
-               f"Mayores subidas (1 día): {fmt(top[:3])}\nMayores bajadas (1 día): {fmt(top[-3:][::-1])}")
-    print(summary)
-    today = dt.date.today().isoformat()
-    auto = os.getenv("GITHUB_EVENT_NAME") == "schedule" or os.getenv("RUN_SOURCE") == "cron"  # ejecución automática (no manual)
-    already = auto and prev.get("_summary") == today  # evita duplicados entre las ejecuciones automáticas del mismo día
-    sent = already
-    if not demo and not already:
-        try: sent = bool(notify(summary))
-        except Exception as e: print("Error enviando resumen:", e)
-    print("Resumen de Telegram:", "omitido (ya se envió hoy en una ejecución automática)" if already else "enviado" if sent else "NO enviado (revisa los secretos TELEGRAM_TOKEN y TELEGRAM_CHAT_ID)")
-    if not demo: json.dump({**{r["name"]: r["label"] for r in rows}, "_summary": today if (sent and auto) else prev.get("_summary")}, open("state.json", "w"), ensure_ascii=False)
+        for r in new: st["cool"]["lab:" + r["name"]] = now.timestamp()
+        send("🔔 Nuevas oportunidades técnicas:\n" + "\n".join(f"• {r['name']} ({r['cat']}): 1m {pct(r['mom'])}, RSI {r['rsi']:.0f}. {r['why']}" for r in new)
+             + "\nNo es asesoramiento financiero.", demo)
+    for k, title, weekend in due:
+        ok = send(summary_text(title, rows, weekend, now), demo)
+        print(f"Resumen «{title}»:", "enviado" if ok else "NO enviado (se reintentará en la siguiente ejecución)")
+        if ok: st["sent"].append(k)
+    if not auto: send(summary_text("Resumen manual", rows, False, now), demo)
+    st["labels"] = {r["name"]: r["label"] for r in rows}
+    keep = (now - dt.timedelta(days=3)).date().isoformat()
+    st["sent"] = [k for k in st["sent"] if k[:10] >= keep]
+    st["cool"] = {k: v for k, v in st["cool"].items() if now.timestamp() - v < 2 * 86400}
+    if not demo: json.dump(st, open("state.json", "w"), ensure_ascii=False)
