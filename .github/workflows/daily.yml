@@ -1,8 +1,7 @@
 name: Informe diario
 on:
   schedule:
-    - cron: "17 6 * * *"   # principal: 07:17 Madrid (invierno), todos los días
-    - cron: "17 8 * * *"   # respaldo por si GitHub se salta la primera
+    - cron: "3,33 * * * *"   # respaldo; el disparo principal lo hace Cloudflare cada 5 minutos
   push:
     paths: ["mis_activos.txt"]
   workflow_dispatch:
@@ -17,9 +16,13 @@ on:
         default: "manual"
 permissions:
   contents: write
+concurrency:
+  group: informe
+  cancel-in-progress: false
 jobs:
   report:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -28,7 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with: { python-version: "3.12", cache: pip }
+      - uses: actions/cache@v4
+        with:
+          path: state.json
+          key: state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: state-
       - run: pip install -r requirements.txt
       - if: ${{ inputs.test_alert }}
         run: python analyzer.py --test-alert
@@ -36,4 +44,5 @@ jobs:
         run: |
           python analyzer.py
           git config user.name "market-bot"; git config user.email "bot@users.noreply.github.com"
-          git add docs state.json; git commit -m "Informe $(date +%F)" || exit 0; git push
+          git add docs
+          git diff --cached --quiet || (git commit -m "Panel $(date +%F_%H%M)" && git pull --rebase -q && git push)
