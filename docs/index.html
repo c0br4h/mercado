@@ -1,4 +1,4 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mercado v4</title>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mercado v5</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")||(matchMedia("(prefers-color-scheme:light)").matches?"light":"dark")}catch(e){}</script>
 <style>
 :root{--bg:#0b0b0d;--card:#15151acc;--line:#272730;--fg:#eee;--mut:#8b8b96;--glow:rgba(255,160,80,.14);--up:#1fbf5b;--dn:#f0454c;color-scheme:dark}
@@ -97,8 +97,8 @@ function analyze(c){const n=c.length;if(n<2)return null;if(n<60)return{rsi:50,vo
 const failLive=e=>{const p=$("#res p.mut");if(p&&p.textContent==="Cargando…")p.remove();alert(e&&e.message?e.message:"No pude cargar ese activo.")};
 async function loadLive(sym){
  if(LIVE[sym])return LIVE[sym];if(!API)throw new Error("Falta la dirección de tu intermediario (cuadro de la pestaña Activo).");const E=encodeURIComponent(sym);
- const [ch,inf]=await Promise.all([fetch(`${API}/chart?s=${E}`).then(r=>r.json()).catch(()=>({})),fetch(`${API}/info?s=${E}`).then(r=>r.json()).catch(()=>({}))]);
- if(!ch.chart||!ch.chart.result||!ch.chart.result[0]||!ch.chart.result[0].timestamp)throw new Error("No obtuve datos de «"+sym+"». Puede que Yahoo aún no tenga histórico de ese activo (si es muy nuevo) o que el intermediario no responda. Prueba con otro o inténtalo en un minuto.");
+ let st=0;const [ch,inf]=await Promise.all([fetch(`${API}/chart?s=${E}`).then(r=>{st=r.status;return r.json()}).catch(()=>({})),fetch(`${API}/info?s=${E}`).then(r=>r.json()).catch(()=>({}))]);
+ if(!ch.chart||!ch.chart.result||!ch.chart.result[0]||!ch.chart.result[0].timestamp){const why=st===404?"Yahoo no tiene precios de ese símbolo (sin cotizar o retirado).":st===429?"Yahoo está limitando las consultas; espera un minuto y vuelve a probar.":st===403?"El intermediario rechazó la petición (revisa la dirección ALLOWED de worker.js).":st===0?"No pude contactar con el intermediario de Cloudflare.":"Yahoo no devolvió datos (código "+st+").";throw new Error("No pude cargar «"+sym+"»: "+why)}
  const r=ch.chart.result[0],m=r.meta,q=r.indicators.quote[0],h={d:[],o:[],h:[],l:[],c:[]},pen=m.currency==="GBp",k=pen?.01:1,cur=pen?"GBP":FX[m.currency]?m.currency:null;
  r.timestamp.forEach((t,i)=>{if(q.close[i]==null)return;h.d.push(Math.floor(t/86400));[["o","open"],["h","high"],["l","low"],["c","close"]].forEach(([a,b])=>h[a].push((q[b][i]==null?q.close[i]:q[b][i])*k))});
  const z=analyze(h.c);if(!z)throw new Error("«"+sym+"» solo tiene "+h.c.length+" día de datos: son pocos para dibujar la gráfica.");
@@ -158,7 +158,7 @@ function vCartera(){
  <tr><th>Total</th><th></th><th>${eur(inv)}</th><th>${eur(val)}</th><th class="${cl(val-inv)}">${eur(val-inv)} (${pc(val/inv-1)})</th><th></th></tr></table></div>`:`<div class="card mut">Aún no tienes inversiones. Añade una con su fecha de compra y verás cómo evoluciona.</div>`}`;
  if(R.length){const s=ser(R),f=FX.EUR/FX[S.c];chart($("#cv"),s.d,0,0,0,s.c.map(v=>v*f),false)}}
 function pills(){const R=rowsP(),inv=R.reduce((s,r)=>s+r.amt,0),val=R.reduce((s,r)=>s+r.v,0);$("#pi").innerHTML=`📈 ${eur(val)} <span class="${cl(val-inv)}">${inv?pc(val/inv-1):""}</span>`;$("#pc").textContent="💶 "+eur(CASH)}
-function render(){$("#tabs").innerHTML=[["mercado","Mercado"],["activo","Activo"],["cartera","Mi cartera"]].map(([k,l])=>`<button class="${S.tab===k?"on":""}" data-a="tab" data-v="${k}">${l}</button>`).join("")+'<span class="mut" style="align-self:center">v4</span>';
+function render(){$("#tabs").innerHTML=[["mercado","Mercado"],["activo","Activo"],["cartera","Mi cartera"]].map(([k,l])=>`<button class="${S.tab===k?"on":""}" data-a="tab" data-v="${k}">${l}</button>`).join("")+'<span class="mut" style="align-self:center">v5</span>';
  $("#th").textContent=document.documentElement.dataset.theme==="dark"?"☀️ Claro":"🌙 Oscuro";({mercado:vMercado,activo:vActivo,cartera:vCartera})[S.tab]();pills()}
 const pickDone=t=>{S.pre=t;const a=A(t);$("#sel").textContent=a?"✔ "+a.name+" ("+t+")":"";$("#pres").innerHTML="";$("#pq").value=""};
 const go=(t,a)=>{S.tab=t;if(a)S.sel=a;render();scrollTo(0,0)};
