@@ -84,7 +84,7 @@ function vMercado(){
  <p class="mut">Datos de ${esc(UPD)}. Tamaño según capitalización (si se conoce). Pulsa un cuadro para ver su gráfica.</p></div>
  ${hot.length?`<div class="card"><h2>🔔 Interesantes ahora</h2><div class="row">${hot.map(a=>`<button class="chip" data-a="t" data-v="${esc(a.ticker)}">${esc(a.name)} <span class="${cl(chg(a,21))}">${pc(chg(a,21))} 1m</span></button>`).join("")}</div></div>`:""}`}
 // Análisis técnico en el navegador (para activos buscados en vivo)
-function analyze(c){const n=c.length;if(n<60)return null;const sm=k=>c.slice(-k).reduce((s,v)=>s+v,0)/k,ema=(a,k)=>{let e=a[0];const f=2/(k+1);return a.map(v=>e=v*f+e*(1-f))};
+function analyze(c){const n=c.length;if(n<2)return null;if(n<60)return{rsi:50,vol:0,mom:c[n-1]/c[0]-1,dd:c[n-1]/Math.max(...c)-1,score:0,label:"Pocos datos",why:"Historial corto ("+n+" días de datos): el análisis técnico necesita al menos 60.",f_mid:0,f_lo:0,f_hi:0,short:true};const sm=k=>c.slice(-k).reduce((s,v)=>s+v,0)/k,ema=(a,k)=>{let e=a[0];const f=2/(k+1);return a.map(v=>e=v*f+e*(1-f))};
  const m12=ema(c,12),m26=ema(c,26),mc=m12.map((v,i)=>v-m26[i]),sg=ema(mc,9),hist=mc[n-1]-sg[n-1];
  let u=0,d=0;for(let i=1;i<n;i++){const x=c[i]-c[i-1];u=(x>0?x:0)/14+u*13/14;d=(x<0?-x:0)/14+d*13/14}const rsi=100-100/(1+u/d);
  const last=c[n-1],s50=sm(50),s200=n>=200?sm(200):s50,mom=last/c[n-21]-1,lr=k=>c.slice(-k-1).map((v,i,a)=>i?Math.log(v/a[i-1]):0).slice(1),sdv=a=>{const m=a.reduce((s,v)=>s+v,0)/a.length;return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1))};
@@ -94,12 +94,14 @@ function analyze(c){const n=c.length;if(n<60)return null;const sm=k=>c.slice(-k)
  if(mom>.03){sc++;w.push("buen momentum 1m")}else if(mom<-.03){sc--;w.push("momentum 1m débil")}if(vol>.6)w.push("volatilidad muy alta");
  const y=c.slice(-60).map(Math.log),mx=29.5,my=y.reduce((s,v)=>s+v,0)/60;let sxy=0,sxx=0;y.forEach((v,i)=>{sxy+=(i-mx)*(v-my);sxx+=(i-mx)**2});const sl=sxy/sxx,ce=my-sl*mx+sl*mx*0+sl*(59+20-mx)+sl*mx-sl*mx,band=1.28*sdv(lr(60))*Math.sqrt(20),ctr=my+sl*(59+20-mx);
  return{rsi,vol,mom,dd,score:sc,label:sc>=3?"Interesante":sc<=-2?"Evitar":"Vigilar",why:w.join(", "),f_mid:Math.exp(ctr)/last-1,f_lo:Math.exp(ctr-band)/last-1,f_hi:Math.exp(ctr+band)/last-1}}
+const failLive=e=>{const p=$("#res p.mut");if(p&&p.textContent==="Cargando…")p.remove();alert(e&&e.message?e.message:"No pude cargar ese activo.")};
 async function loadLive(sym){
- if(LIVE[sym])return LIVE[sym];if(!API)throw 0;const E=encodeURIComponent(sym);
- const [ch,inf]=await Promise.all([fetch(`${API}/chart?s=${E}`).then(r=>r.json()),fetch(`${API}/info?s=${E}`).then(r=>r.json()).catch(()=>({}))]);
+ if(LIVE[sym])return LIVE[sym];if(!API)throw new Error("Falta la dirección de tu intermediario (cuadro de la pestaña Activo).");const E=encodeURIComponent(sym);
+ const [ch,inf]=await Promise.all([fetch(`${API}/chart?s=${E}`).then(r=>r.json()).catch(()=>({})),fetch(`${API}/info?s=${E}`).then(r=>r.json()).catch(()=>({}))]);
+ if(!ch.chart||!ch.chart.result||!ch.chart.result[0]||!ch.chart.result[0].timestamp)throw new Error("No obtuve datos de «"+sym+"». Puede que Yahoo aún no tenga histórico de ese activo (si es muy nuevo) o que el intermediario no responda. Prueba con otro o inténtalo en un minuto.");
  const r=ch.chart.result[0],m=r.meta,q=r.indicators.quote[0],h={d:[],o:[],h:[],l:[],c:[]},pen=m.currency==="GBp",k=pen?.01:1,cur=pen?"GBP":FX[m.currency]?m.currency:null;
  r.timestamp.forEach((t,i)=>{if(q.close[i]==null)return;h.d.push(Math.floor(t/86400));[["o","open"],["h","high"],["l","low"],["c","close"]].forEach(([a,b])=>h[a].push((q[b][i]==null?q.close[i]:q[b][i])*k))});
- const z=analyze(h.c);if(!z)throw 0;
+ const z=analyze(h.c);if(!z)throw new Error("«"+sym+"» solo tiene "+h.c.length+" día de datos: son pocos para dibujar la gráfica.");
  const R=(inf.quoteSummary&&inf.quoteSummary.result&&inf.quoteSummary.result[0])||{},g=(o,key)=>{const v=o&&o[key];return v&&v.raw!==undefined?v.raw:v===undefined?null:v};
  const pr=R.price,sd=R.summaryDetail,ks=R.defaultKeyStatistics,ap=R.assetProfile,fd=R.financialData,fp=R.fundProfile,price=h.c[h.c.length-1];
  const dv=Object.values((r.events&&r.events.dividends)||{}).filter(d=>d.date>Date.now()/1000-365*86400).reduce((s,d)=>s+d.amount,0)*k,rate=g(sd,"dividendRate")||dv||null;
@@ -131,7 +133,7 @@ async function tick(){const a=A(S.sel),r=S.range;if(!API||S.tab!=="activo"||docu
  catch(e){const el=$("#live");if(el)el.textContent="Sin datos en vivo ahora (mercado cerrado o el intermediario no responde)"}}
 function vActivo(){
  const a=A(S.sel)||D[0];if(!a)return;S.sel=a.ticker;const f=a.fund,c=a.h.c,n=c.length,tf=a.cur?FX[a.cur]/FX[S.c]:1,isC=/ripto|Meme/.test(a.cat);
- const kv=[["Veredicto",`<b class="${a.label}">${a.label}</b>`],["RSI (14)",a.rsi.toFixed(0)],["Volatilidad",(a.vol*100).toFixed(0)+"%"],["Escenario 20 días",`${pc(a.f_mid)} <span class="mut">(${pc(a.f_lo)} a ${pc(a.f_hi)})</span>`],["Desde máx. 52 sem.",pc(a.dd)]];
+ const kv=a.short?[["Veredicto",`<b>${a.label}</b>`],["Variación en el periodo",pc(a.mom)]]:[["Veredicto",`<b class="${a.label}">${a.label}</b>`],["RSI (14)",a.rsi.toFixed(0)],["Volatilidad",(a.vol*100).toFixed(0)+"%"],["Escenario 20 días",`${pc(a.f_mid)} <span class="mut">(${pc(a.f_lo)} a ${pc(a.f_hi)})</span>`],["Desde máx. 52 sem.",pc(a.dd)]];
  if(f){if(!isC)kv.push(["Dividendo anual",f.div_rate!=null?mon(f.div_rate,a.cur):"—"],["Rent. dividendo",f.yield!=null?(f.yield*100).toFixed(2)+"%":"—"],["PER",f.pe!=null?f.pe.toFixed(1):"—"]);
   kv.push(["Capitalización",f.mcap?new Intl.NumberFormat("es-ES",{notation:"compact",maximumFractionDigits:1}).format(cv(f.mcap,a.cur))+" "+S.c:"—"]);
   if(a.cat==="ETFs / fondos")kv.push(["Coste anual (TER)",f.ter!=null?(f.ter*100).toFixed(2)+"%":"—"])}
@@ -163,8 +165,8 @@ const go=(t,a)=>{S.tab=t;if(a)S.sel=a;render();scrollTo(0,0)};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(e.target.closest("#th")){const n=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=n;ls("theme",n);render();return}
  if(!b||/SELECT|INPUT/.test(b.tagName))return;const a=b.dataset.a,v=b.dataset.v;
  if(a==="tab")go(v);else if(a==="t")go("activo",v);else if(a==="cat"){S.cat=v;render()}else if(a==="range"){S.range=v;render()}else if(a==="type"){S.type=v;render()}
- else if(a==="live"){$("#res").insertAdjacentHTML("afterbegin",'<p class="mut">Cargando…</p>');loadLive(v).then(x=>go("activo",x.ticker)).catch(()=>alert("No pude cargar ese activo. Prueba con otro o revisa el intermediario."))}else if(a==="saveapi"){const u=$("#api").value.trim().replace(/\/$/,"");if(u){API=u;ls("api",u);render()}}else if(a==="buy"){S.pre=v;go("cartera")}else if(a==="del"){P.splice(+v,1);save();render()}
- else if(a==="pick")pickDone(v);else if(a==="pickl"){loadLive(v).then(x=>pickDone(x.ticker)).catch(()=>alert("No pude cargar ese activo."))}
+ else if(a==="live"){$("#res").insertAdjacentHTML("afterbegin",'<p class="mut">Cargando…</p>');loadLive(v).then(x=>go("activo",x.ticker)).catch(failLive)}else if(a==="saveapi"){const u=$("#api").value.trim().replace(/\/$/,"");if(u){API=u;ls("api",u);render()}}else if(a==="buy"){S.pre=v;go("cartera")}else if(a==="del"){P.splice(+v,1);save();render()}
+ else if(a==="pick")pickDone(v);else if(a==="pickl"){loadLive(v).then(x=>pickDone(x.ticker)).catch(failLive)}
  else if(a==="add"){const t=S.pre,amt=parseFloat($("#fm").value),d=$("#fd").value;if(!t||!(amt>0)||!d)return alert("Elige un activo, un importe y una fecha");P.push({t,amt,d});save();S.pre=null;render()}});
 document.addEventListener("change",e=>{const t=e.target;if(t.id==="cur"){S.c=t.value;ls("cur",S.c);render()}else if(t.dataset.a==="k"){S.k=+t.value;render()}else if(t.id==="cash"){CASH=parseFloat(t.value)||0;ls("cash",CASH);pills()}});
 let st;document.addEventListener("input",e=>{const id=e.target.id;if(id!=="q"&&id!=="pq")return;const pf=id==="pq",ta=pf?"pick":"t",tl=pf?"pickl":"live",v=e.target.value.trim(),lv=v.toLowerCase(),res=$(pf?"#pres":"#res");
